@@ -1,6 +1,7 @@
 // Fixed-window rate limiter per client IP
 // shortcut: in-memory, resets on restart and isn't shared across instances; switch to express-rate-limit + a shared store if scaled out
-const createRateLimiter = ({ windowMs, max }) => {
+// key: what to count by (default req.ip; behind the Vercel proxy use req.clientIp)
+const createRateLimiter = ({ windowMs, max, key = (req) => req.ip }) => {
   const hits = new Map();
 
   // Drop expired entries so the map doesn't grow forever
@@ -13,10 +14,11 @@ const createRateLimiter = ({ windowMs, max }) => {
 
   return (req, res, next) => {
     const now = Date.now();
-    const entry = hits.get(req.ip);
+    const id = key(req);
+    const entry = hits.get(id);
 
     if (!entry || now - entry.start > windowMs) {
-      hits.set(req.ip, { start: now, count: 1 });
+      hits.set(id, { start: now, count: 1 });
       return next();
     }
 

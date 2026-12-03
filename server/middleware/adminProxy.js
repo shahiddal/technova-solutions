@@ -1,5 +1,6 @@
-const crypto = require("node:crypto");
 const net = require("node:net");
+
+const safeEqual = require("../utils/safeEqual");
 
 // In production the admin API is reached only through the Vercel rewrite, which sets
 // this header to ADMIN_PROXY_SECRET (same value on Vercel and Render). That proves the
@@ -12,8 +13,6 @@ if (SECRET && SECRET.length < 32) {
   console.log("ADMIN_PROXY_SECRET should be at least 32 random characters");
 }
 
-const digest = (value) => crypto.createHash("sha256").update(value).digest();
-
 // Sets req.clientIp; rejects admin requests that bypass the Vercel proxy
 const adminProxy = (req, res, next) => {
   if (!SECRET) {
@@ -21,7 +20,7 @@ const adminProxy = (req, res, next) => {
     return next();
   }
 
-  if (!crypto.timingSafeEqual(digest(req.get(HEADER) || ""), digest(SECRET))) {
+  if (!safeEqual(req.get(HEADER) || "", SECRET)) {
     return res.status(403).json({ success: false, message: "Forbidden" });
   }
 
