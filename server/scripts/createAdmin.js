@@ -17,16 +17,29 @@ const BCRYPT_ROUNDS = 12;
 const PASSWORD_MIN = 12;
 const BCRYPT_MAX_BYTES = 72; // bcrypt ignores anything longer
 
-const upsertAdmin = async (rawEmail, password) => {
+// Normalised email, or throws; shared with the one-time production bootstrap endpoint
+const validateCredentials = (rawEmail, password) => {
   const email = String(rawEmail || "").trim().toLowerCase();
 
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     throw new Error("Please enter a valid email address");
   }
 
-  if (password.length < PASSWORD_MIN || Buffer.byteLength(password) > BCRYPT_MAX_BYTES) {
+  if (
+    typeof password !== "string" ||
+    password.length < PASSWORD_MIN ||
+    Buffer.byteLength(password) > BCRYPT_MAX_BYTES
+  ) {
     throw new Error(`Password must be at least ${PASSWORD_MIN} characters and at most ${BCRYPT_MAX_BYTES} bytes`);
   }
+
+  return email;
+};
+
+const hashPassword = (password) => bcrypt.hash(password, BCRYPT_ROUNDS);
+
+const upsertAdmin = async (rawEmail, password) => {
+  const email = validateCredentials(rawEmail, password);
 
   // Single-admin setup: never add a second account
   const other = await Admin.exists({ email: { $ne: email } });
@@ -34,7 +47,7 @@ const upsertAdmin = async (rawEmail, password) => {
     throw new Error("A different admin account already exists; reset that one instead");
   }
 
-  const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+  const passwordHash = await hashPassword(password);
   const existed = Boolean(await Admin.exists({ email }));
 
   await Admin.updateOne(
@@ -46,7 +59,7 @@ const upsertAdmin = async (rawEmail, password) => {
   return { email, created: !existed };
 };
 
-module.exports = { upsertAdmin };
+module.exports = { upsertAdmin, validateCredentials, hashPassword };
 
 const ask = (rl, question) => new Promise((resolve) => rl.question(question, resolve));
 
