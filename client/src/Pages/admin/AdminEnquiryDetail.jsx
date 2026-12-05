@@ -242,7 +242,7 @@ function AdminEnquiryDetail() {
             <h2 id="contact-heading" className="text-lg font-semibold">Contact</h2>
             <dl className="mt-4 grid gap-4 sm:grid-cols-2">
               <Field label="Email">
-                <a href={`mailto:${enquiry.email}`} className="text-cyan-300 hover:text-cyan-200">
+                <a href={`mailto:${encodeURIComponent(enquiry.email)}`} className="text-cyan-300 hover:text-cyan-200">
                   {enquiry.email}
                 </a>
               </Field>
