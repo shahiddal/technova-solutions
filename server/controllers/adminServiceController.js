@@ -22,6 +22,9 @@ const DUPLICATE_KEY = 11000;
 
 const OBJECT_ID = /^[0-9a-f]{24}$/i;
 const POSITIVE_INT = /^[1-9]\d*$/;
+// NUL and other control characters (MongoDB can't store NUL in a regex: it would be a 500)
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS = /[\u0000-\u001f]/;
 // Lowercase words joined by single hyphens; a subset of what the public API accepts
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const SLUG_MAX = 100;
@@ -104,7 +107,8 @@ const validateServiceBody = (body, creating) => {
     if (typeof slug !== "string" || !slug) errors.slug = "Slug is required";
     else if (slug.length > SLUG_MAX || !SLUG.test(slug))
       errors.slug = `Slug must be lowercase letters, numbers and single hyphens (max ${SLUG_MAX})`;
-    else if (RESERVED_SLUGS.includes(slug.toLowerCase())) errors.slug = `"${slug}" is reserved`;
+    // The SLUG pattern already allows lowercase only, so no case folding is needed
+    else if (RESERVED_SLUGS.includes(slug)) errors.slug = `"${slug}" is reserved`;
     else data.slug = slug;
   }
 
@@ -216,6 +220,9 @@ const parseListQuery = (query) => {
     return { error: "published must be true or false" };
   }
 
+  if (CONTROL_CHARS.test(q)) {
+    return { error: "Search contains invalid characters" };
+  }
   const search = q.trim();
   if (search.length > MAX_QUERY_LENGTH) {
     return { error: `Search must be ${MAX_QUERY_LENGTH} characters or less` };
@@ -269,7 +276,8 @@ const createService = async (req, res) => {
   if (errors) return badRequest(res, FIELD_ERRORS, errors);
 
   try {
-    // published, order and timestamps come from the schema/server, never the client
+    // published and timestamps are set by the server, never the client; order is
+    // client-editable and defaults to 0 (the schema default) when omitted
     const service = await Service.create({ ...data, published: false });
     const { __v, ...saved } = service.toObject();
     res.status(201).json({ success: true, data: saved });

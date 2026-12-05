@@ -243,6 +243,16 @@ test("list: regex special characters are matched literally", { skip }, async () 
   }
 });
 
+test("list: NUL and other control characters in the search get 400, not 500", { skip }, async () => {
+  for (const q of ["a%00b", "%00", "a%01", "a%0Ab", "a%0Db", "%09tab", "a%1Fb", "%20%00%20"]) {
+    const res = await list(`?q=${q}`);
+    assert.strictEqual(res.status, 400, q);
+    assert.deepStrictEqual(res.body, { success: false, message: "Search contains invalid characters" }, q);
+  }
+  // Ordinary spaces and punctuation are still fine
+  assert.strictEqual((await list("?q=%20alice%20")).status, 200);
+});
+
 test("escapeRegex escapes every RegExp metacharacter", () => {
   const specials = ".*+?^${}()|[]\\";
   assert.ok(new RegExp(`^${escapeRegex(specials)}$`).test(specials));

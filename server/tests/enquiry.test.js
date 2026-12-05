@@ -9,6 +9,7 @@ const path = require("node:path");
 const mongoose = require("mongoose");
 
 const { startServer } = require("./helpers/server");
+const { assertTestDatabaseUri } = require("./helpers/testDb");
 
 const { TEST_MONGO_URI } = process.env;
 const skip = !TEST_MONGO_URI && "set TEST_MONGO_URI to run the enquiry API tests";
@@ -55,9 +56,11 @@ const INVALID_SERVICE = {
 before(async () => {
   if (skip) return;
 
+  // Checked from the URI text before connecting; throws for anything not ending in "_test"
+  const databaseName = assertTestDatabaseUri(TEST_MONGO_URI);
   await mongoose.connect(TEST_MONGO_URI);
   db = mongoose.connection.db;
-  assert.match(db.databaseName, /_test$/, "refusing to run against a non-test database");
+  assert.strictEqual(db.databaseName, databaseName, "connected to an unexpected database");
 
   for (const name of ["services", "enquiries", "contacts"]) {
     await db.collection(name).deleteMany({});

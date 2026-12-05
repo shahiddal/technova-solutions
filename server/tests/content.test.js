@@ -7,6 +7,7 @@ const mongoose = require("mongoose");
 const { seedContent, loadStaticContent } = require("../scripts/seedContent");
 const Service = require("../models/Service");
 const { startServer } = require("./helpers/server");
+const { assertTestDatabaseUri } = require("./helpers/testDb");
 
 const { TEST_MONGO_URI } = process.env;
 const skip = !TEST_MONGO_URI && "set TEST_MONGO_URI to run the content API tests";
@@ -25,9 +26,11 @@ const get = async (urlPath) => {
 before(async () => {
   if (skip) return;
 
+  // Checked from the URI text before connecting; throws for anything not ending in "_test"
+  const databaseName = assertTestDatabaseUri(TEST_MONGO_URI);
   await mongoose.connect(TEST_MONGO_URI);
   const { db } = mongoose.connection;
-  assert.match(db.databaseName, /_test$/, "refusing to run against a non-test database");
+  assert.strictEqual(db.databaseName, databaseName, "connected to an unexpected database");
 
   // Start clean (content collections only), with one enquiry that seeding must not touch
   for (const name of ["services", "projects", "blogs", "enquiries"]) {

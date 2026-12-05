@@ -6,6 +6,7 @@ const jwt = require("jsonwebtoken");
 const mongoose = require("mongoose");
 
 const { startServer } = require("./helpers/server");
+const { assertTestDatabaseUri } = require("./helpers/testDb");
 const { upsertAdmin } = require("../scripts/createAdmin");
 const Admin = require("../models/Admin");
 
@@ -52,8 +53,10 @@ const tokenFor = async (claims, options) => {
 before(async () => {
   if (skip) return;
 
+  // Checked from the URI text before connecting; throws for anything not ending in "_test"
+  const databaseName = assertTestDatabaseUri(TEST_MONGO_URI);
   await mongoose.connect(TEST_MONGO_URI);
-  assert.match(mongoose.connection.db.databaseName, /_test$/, "refusing to run against a non-test database");
+  assert.strictEqual(mongoose.connection.db.databaseName, databaseName, "connected to an unexpected database");
   await Admin.deleteMany({});
   await upsertAdmin(EMAIL, PASSWORD);
 

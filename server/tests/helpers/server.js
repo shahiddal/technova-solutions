@@ -3,6 +3,26 @@ const net = require("node:net");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 
+const { assertTestDatabaseUri } = require("./testDb");
+
+// Environment for the test server. server.js calls require("dotenv").config(); with
+// DOTENV_OVERRIDE / DOTENV_CONFIG_OVERRIDE set in the developer's shell, dotenv would
+// replace MONGO_URI with the server/.env value (the dev or production database).
+// Both are forced off last, so neither the shell nor a caller's env can turn them on.
+const buildServerEnv = ({ mongoUri, env = {}, port }) => {
+  assertTestDatabaseUri(mongoUri);
+
+  return {
+    ...process.env,
+    RESEND_API_KEY: "",
+    ...env,
+    PORT: String(port),
+    MONGO_URI: mongoUri,
+    DOTENV_OVERRIDE: "false",
+    DOTENV_CONFIG_OVERRIDE: "false",
+  };
+};
+
 const freePort = () =>
   new Promise((resolve) => {
     const probe = net.createServer().listen(0, "127.0.0.1", () => {
@@ -12,12 +32,15 @@ const freePort = () =>
   });
 
 const startServer = async ({ mongoUri, env = {}, nodeArgs = [] }) => {
+  // Refuses (before starting anything) unless the URI names a "_test" database
+  assertTestDatabaseUri(mongoUri);
+
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
 
   const child = spawn(process.execPath, [...nodeArgs, "server.js"], {
     cwd: path.join(__dirname, "../.."),
-    env: { ...process.env, RESEND_API_KEY: "", ...env, PORT: String(port), MONGO_URI: mongoUri },
+    env: buildServerEnv({ mongoUri, env, port }),
     stdio: ["ignore", "pipe", "pipe"],
   });
 
@@ -42,4 +65,4 @@ const startServer = async ({ mongoUri, env = {}, nodeArgs = [] }) => {
   throw new Error("API did not start");
 };
 
-module.exports = { startServer };
+module.exports = { startServer, buildServerEnv };
