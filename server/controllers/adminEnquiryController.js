@@ -7,6 +7,7 @@
 //
 // Every input is validated before it reaches MongoDB. Uses existing data and indexes only.
 const Enquiry = require("../models/Enquiry");
+const escapeRegex = require("../utils/escapeRegex");
 
 // The model's enum is the single source of truth: new, contacted, in-progress, closed
 const STATUSES = Enquiry.schema.path("status").enumValues;
@@ -24,9 +25,6 @@ const POSITIVE_INT = /^[1-9]\d*$/;
 
 const badRequest = (res, message) => res.status(400).json({ success: false, message });
 const notFound = (res) => res.status(404).json({ success: false, message: "Enquiry not found" });
-
-// Literal text for a RegExp: every special character is escaped
-const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // { page, limit, status, q } or { error }
 const parseListQuery = (query) => {

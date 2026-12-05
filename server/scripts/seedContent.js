@@ -1,6 +1,8 @@
 // Imports the site's static content (client/src/data) into MongoDB.
-// Idempotent: upserts by slug, never deletes anything, and only touches
+// Idempotent: matches by slug, never deletes anything, and only touches
 // the services, projects and blogs collections.
+// Services are insert-only (they are managed in the admin panel, so existing
+// services are never overwritten); projects and blogs are upserted.
 //
 //   npm run seed            (uses MONGO_URI from server/.env)
 
@@ -17,8 +19,9 @@ const Blog = require("../models/Blog");
 
 const DATA_DIR = path.join(__dirname, "../../client/src/data");
 
+// insertOnly: only create missing items; never overwrite existing ones
 const SOURCES = [
-  { key: "services", Model: Service },
+  { key: "services", Model: Service, insertOnly: true },
   { key: "projects", Model: Project },
   { key: "blogs", Model: Blog },
 ];
@@ -39,7 +42,7 @@ const seedContent = async () => {
   const content = await loadStaticContent();
   const summary = {};
 
-  for (const { key, Model } of SOURCES) {
+  for (const { key, Model, insertOnly } of SOURCES) {
     // Build the unique slug index before writing, so duplicates can't slip in
     await Model.init();
 
@@ -47,11 +50,10 @@ const seedContent = async () => {
       content[key].map((item, order) => ({
         updateOne: {
           filter: { slug: item.slug },
-          update: {
-            $set: { ...item, order },
-            // Only new items are published; a later unpublish isn't undone by re-seeding
-            $setOnInsert: { published: true },
-          },
+          // Only new items are published; a later unpublish isn't undone by re-seeding
+          update: insertOnly
+            ? { $setOnInsert: { ...item, order, published: true } }
+            : { $set: { ...item, order }, $setOnInsert: { published: true } },
           upsert: true,
         },
       }))
