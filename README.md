@@ -98,10 +98,14 @@ cd server
 npm run seed   # imports client/src/data into the database from MONGO_URI
 ```
 
-The seed upserts by `slug`, so it is safe to run again: it never creates duplicates,
-never deletes anything and only touches the `services`, `projects` and `blogs`
-collections. New items are created as published; re-seeding doesn't re-publish an
-item that was unpublished later.
+The seed matches items by `slug`, so it is safe to run again: it never creates
+duplicates, never deletes anything and only touches the `services`, `projects` and
+`blogs` collections. New items are created as published; re-seeding doesn't re-publish
+an item that was unpublished later.
+
+Services are managed in the admin panel, so for services the seed is **insert-only**: it
+adds services that are missing and never overwrites an existing one (admin edits are
+kept). Projects and blogs are still upserted from the static files.
 
 | Method | Endpoint                  | Returns                                   |
 | ------ | ------------------------- | ----------------------------------------- |
@@ -159,6 +163,23 @@ public signup.
 | `POST` | `/api/admin/logout`    | Public   |
 | `GET`  | `/api/admin/me`        | Admin    |
 | `GET`  | `/api/admin/dashboard` | Admin    |
+
+**Services (admin)**
+
+| Method  | Endpoint                             | Does                                                         |
+| ------- | ------------------------------------ | ------------------------------------------------------------ |
+| `GET`   | `/api/admin/services`                | List in site order; `?page=&limit=` (max 50), `published=true\|false`, `q=` (title, slug, summary) |
+| `POST`  | `/api/admin/services`                | Create; always starts unpublished                            |
+| `GET`   | `/api/admin/services/:id`            | One service                                                  |
+| `PATCH` | `/api/admin/services/:id`            | Update content fields (`title`, `icon`, `summary`, `shortDescription`, `description`, `features`, `technologies`, `whyChoose`, `process`, `benefits`, `order`) |
+| `PATCH` | `/api/admin/services/:id/publish`    | Body exactly `{ "published": true }` or `{ "published": false }` |
+
+- The slug is set when a service is created and cannot be changed (it is the public URL
+  and projects, enquiries and site links refer to it). A duplicate slug returns `409`.
+- There is no delete: unpublish a service to hide it from the site.
+- Unknown or internal fields (`_id`, timestamps, `published` outside the publish
+  endpoint, `slug` on update) are rejected with `400`, as are invalid values; malformed
+  ids return `400` and unknown ids `404`.
 
 ## API
 
