@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { adminApi } from "../../api";
 import { LoadError, SkeletonGrid } from "../../components/PageStatus";
@@ -49,26 +49,43 @@ function AdminDashboard() {
         <SkeletonGrid count={4} className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4" cardClassName="h-32" />
       ) : (
         <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {SECTIONS.map((section) => (
-            <div
-              key={section.key}
-              className="rounded-2xl border border-slate-800 bg-slate-900 p-6"
-            >
-              <p className="text-sm text-slate-400">{section.label}</p>
+          {SECTIONS.map((section) =>
+            section.key === "enquiries" ? (
+              <Link
+                key={section.key}
+                to="/admin/enquiries"
+                aria-label={`Enquiries: ${stats.enquiries} total, ${stats.newEnquiries} new. View enquiries`}
+                className="group rounded-2xl border border-slate-800 bg-slate-900 p-6 transition hover:border-cyan-500/40"
+              >
+                <p className="flex items-center justify-between text-sm text-slate-400">
+                  {section.label}
+                  <span aria-hidden="true" className="text-slate-500 transition group-hover:text-cyan-300">
+                    View →
+                  </span>
+                </p>
 
-              <p className="mt-2 text-3xl font-bold">{stats[section.key]}</p>
+                <p className="mt-2 text-3xl font-bold">{stats.enquiries}</p>
 
-              {section.key === "enquiries" && (
                 <p className="mt-2 text-sm text-cyan-300">{stats.newEnquiries} new</p>
-              )}
-            </div>
-          ))}
+              </Link>
+            ) : (
+              <div
+                key={section.key}
+                className="rounded-2xl border border-slate-800 bg-slate-900 p-6"
+              >
+                <p className="text-sm text-slate-400">{section.label}</p>
+
+                <p className="mt-2 text-3xl font-bold">{stats[section.key]}</p>
+              </div>
+            )
+          )}
         </div>
       )}
 
       <div className="mt-8 rounded-2xl border border-cyan-500/20 bg-cyan-500/5 p-6 text-sm leading-6 text-slate-300">
-        Management tools for services, projects, blogs and enquiries are coming
-        next. Until then, content is updated with the seed script.
+        Enquiries can now be managed from the Enquiries page. Management tools
+        for services, projects and blogs are coming next; until then, that
+        content is updated with the seed script.
       </div>
     </div>
   );

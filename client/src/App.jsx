@@ -25,6 +25,8 @@ import NotFound from "./Pages/NotFound";
 import AdminLayout from "./components/AdminLayout";
 import AdminLogin from "./Pages/admin/AdminLogin";
 import AdminDashboard from "./Pages/admin/AdminDashboard";
+import AdminEnquiries from "./Pages/admin/AdminEnquiries";
+import AdminEnquiryDetail from "./Pages/admin/AdminEnquiryDetail";
 
 // Start each new page at the top instead of keeping the previous scroll position
 function ScrollToTop() {
@@ -85,6 +87,8 @@ function App() {
         <Route path="/admin" element={<AdminLayout />}>
           <Route index element={<Navigate to="dashboard" replace />} />
           <Route path="dashboard" element={<AdminDashboard />} />
+          <Route path="enquiries" element={<AdminEnquiries />} />
+          <Route path="enquiries/:id" element={<AdminEnquiryDetail />} />
         </Route>
       </Routes>
     </BrowserRouter>
