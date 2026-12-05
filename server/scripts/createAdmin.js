@@ -17,7 +17,7 @@ const BCRYPT_ROUNDS = 12;
 const PASSWORD_MIN = 12;
 const BCRYPT_MAX_BYTES = 72; // bcrypt ignores anything longer
 
-// Normalised email, or throws; shared with the one-time production bootstrap endpoint
+// Normalised email, or throws
 const validateCredentials = (rawEmail, password) => {
   const email = String(rawEmail || "").trim().toLowerCase();
 
@@ -59,7 +59,7 @@ const upsertAdmin = async (rawEmail, password) => {
   return { email, created: !existed };
 };
 
-module.exports = { upsertAdmin, validateCredentials, hashPassword };
+module.exports = { upsertAdmin };
 
 const ask = (rl, question) => new Promise((resolve) => rl.question(question, resolve));
 

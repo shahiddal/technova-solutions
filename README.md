@@ -78,7 +78,6 @@ The site runs on `http://localhost:5173`.
 | `ADMIN_EMAIL` | Optional default email for `npm run create-admin` |
 | `ADMIN_PROXY_SECRET` | Production only, same value on Render and Vercel: locks `/api/admin` to the Vercel proxy |
 | `NODE_ENV` | Set to `production` on the server so the admin cookie is always `Secure` |
-| `ADMIN_BOOTSTRAP_SECRET` | **Temporary**, Render only: enables the one-time `POST /api/admin/bootstrap` (see below). Remove after use |
 
 Email notifications are sent only when `RESEND_API_KEY`, `MAIL_FROM` and `ENQUIRY_EMAIL_TO` are all set; otherwise enquiries are just saved to MongoDB. The email is sent after the enquiry is saved; if it fails, the failure is logged and the visitor still gets the normal success response.
 
@@ -160,58 +159,6 @@ public signup.
 | `POST` | `/api/admin/logout`    | Public   |
 | `GET`  | `/api/admin/me`        | Admin    |
 | `GET`  | `/api/admin/dashboard` | Admin    |
-
-### One-time production admin bootstrap (TEMPORARY)
-
-Render's free plan has no shell, so `npm run create-admin` can't run against production.
-`POST /api/admin/bootstrap` creates the **first** admin once, then refuses forever. It
-is not a signup: it exists only while `ADMIN_BOOTSTRAP_SECRET` (32+ characters) **and**
-`ADMIN_PROXY_SECRET` are set, otherwise it is a 404.
-
-- Reachable only through the Vercel proxy (`x-technova-proxy-secret`), and needs the
-  `X-Admin-Bootstrap-Secret` header (constant-time comparison).
-- Creates only if the connected database is exactly `technova` and has **no** admin.
-  It never updates, resets or replaces an admin; after one success it answers
-  `409 Bootstrap is not available`.
-- An atomic MongoDB lock (`{ _id: "first-admin" }` in `adminbootstraplocks`) lets only
-  one request ever proceed, across processes and restarts. The lock is released (by
-  its owner only) if creating the admin fails, so you can retry; otherwise it stays.
-  If the process crashed mid-way and no admin exists, delete that one document in
-  Atlas (Data Explorer) to retry.
-- Body must be exactly `{ "email", "password" }`: valid email, password 12 characters
-  to 72 bytes, bcrypt cost 12 (same rules as `create-admin`).
-- 5 requests per visitor IP and 20 in total per 15 minutes. Nothing secret, no
-  password and no email is logged.
-
-Steps:
-
-1. Generate the secret in your own terminal and add it on Render (Environment) as
-   `ADMIN_BOOTSTRAP_SECRET`, then deploy:
-   `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`
-2. Call it once through the Vercel domain from PowerShell. The secret and password are
-   typed at hidden prompts, so they are not saved in shell history:
-
-   ```powershell
-   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-   $bootstrapSecret = Read-Host "Bootstrap secret" -AsSecureString
-   $adminPassword = Read-Host "Admin password" -AsSecureString
-   $plain = { param($s) [System.Net.NetworkCredential]::new("", $s).Password }
-   $body = @{ email = "admin@your-domain.com"; password = (& $plain $adminPassword) } | ConvertTo-Json -Compress
-   Invoke-RestMethod -Method Post -Uri "https://technova-solutions-xi.vercel.app/api/admin/bootstrap" `
-     -ContentType "application/json" `
-     -Headers @{ "X-Admin-Bootstrap-Secret" = (& $plain $bootstrapSecret) } `
-     -Body $body
-   Remove-Variable bootstrapSecret, adminPassword, body, plain
-   ```
-
-   Expect `success: True, message: Admin created`. `403` = wrong secret or not through
-   Vercel, `400` = invalid email/password, `409` = an admin already exists or the
-   database isn't `technova`.
-3. Sign in at `/admin/login`.
-4. Cleanup deploy: delete `ADMIN_BOOTSTRAP_SECRET` on Render, and remove
-   `server/controllers/adminBootstrapController.js`, its route in
-   `server/routes/adminRoutes.js`, `server/tests/adminBootstrap.test.js` and this section.
-   After that deploy, the `adminbootstraplocks` collection can be dropped in Atlas.
 
 ## API
 
