@@ -46,14 +46,21 @@ const seedContent = async () => {
     // Build the unique slug index before writing, so duplicates can't slip in
     await Model.init();
 
+    const now = new Date();
     const result = await Model.bulkWrite(
       content[key].map((item, order) => ({
         updateOne: {
           filter: { slug: item.slug },
           // Only new items are published; a later unpublish isn't undone by re-seeding
-          update: insertOnly
-            ? { $setOnInsert: { ...item, order, published: true } }
-            : { $set: { ...item, order }, $setOnInsert: { published: true } },
+          ...(insertOnly
+            ? {
+                // Nothing at all is written to an existing item: Mongoose's automatic
+                // timestamps would otherwise add $set.updatedAt, so they are turned
+                // off here and set only for newly inserted items
+                update: { $setOnInsert: { ...item, order, published: true, createdAt: now, updatedAt: now } },
+                timestamps: false,
+              }
+            : { update: { $set: { ...item, order }, $setOnInsert: { published: true } } }),
           upsert: true,
         },
       }))

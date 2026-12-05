@@ -5,8 +5,10 @@ const assert = require("node:assert");
 const mongoose = require("mongoose");
 
 const { startServer } = require("./helpers/server");
+const { assertTestDatabaseUri } = require("./helpers/testDb");
 const { upsertAdmin } = require("../scripts/createAdmin");
-const { seedContent } = require("../scripts/seedContent");
+const { seedContent, loadStaticContent } = require("../scripts/seedContent");
+const { validateServiceBody } = require("../controllers/adminServiceController");
 const Admin = require("../models/Admin");
 const Service = require("../models/Service");
 
@@ -23,6 +25,9 @@ const FIELD_ERRORS = "Please correct the highlighted fields.";
 let server;
 let cookie;
 let nextIp = 1;
+// True only once the connected database is verified to be a "_test" one; nothing is
+// deleted or seeded unless it is (a failed before() hook can't reach real data)
+let cleanupAllowed = false;
 
 // Like the Vercel rewrite: proxy secret header + the visitor IP it reports.
 // proxy: false leaves the proxy secret out; session: false sends no cookie.
@@ -100,8 +105,12 @@ const validBody = (overrides = {}) => ({
 before(async () => {
   if (skip) return;
 
+  // Checked from the URI text before connecting; throws for anything not ending in "_test"
+  const databaseName = assertTestDatabaseUri(TEST_MONGO_URI);
   await mongoose.connect(TEST_MONGO_URI);
-  assert.match(mongoose.connection.db.databaseName, /_test$/, "refusing to run against a non-test database");
+  assert.strictEqual(mongoose.connection.db.databaseName, databaseName, "connected to an unexpected database");
+  cleanupAllowed = true;
+
   await Service.init(); // the existing unique slug index
   await Admin.deleteMany({});
   await upsertAdmin(EMAIL, PASSWORD);
@@ -117,14 +126,13 @@ before(async () => {
 });
 
 beforeEach(async () => {
-  if (!skip) await seedFixtures();
+  if (cleanupAllowed) await seedFixtures();
 });
 
 after(async () => {
   server?.stop();
-  if (skip) return;
-  await Service.deleteMany({});
-  await mongoose.disconnect();
+  if (cleanupAllowed) await Service.deleteMany({});
+  if (mongoose.connection.readyState !== 0) await mongoose.disconnect();
 });
 
 // ---- Protection -------------------------------------------------------------------
@@ -512,6 +520,8 @@ test("re-running the seed never overwrites admin edits or re-publishes services"
   await request("PATCH", `/api/admin/services/${ids["web-development"]}`, { body: { title: "Edited By Admin", features: ["Only this"] } });
   await request("PATCH", `/api/admin/services/${ids["web-development"]}/publish`, { body: { published: false } });
 
+  const before = await Service.find().lean();
+  const seedStart = Date.now();
   const summary = await seedContent();
 
   const web = await Service.findById(ids["web-development"]).lean();
@@ -519,9 +529,134 @@ test("re-running the seed never overwrites admin edits or re-publishes services"
   assert.deepStrictEqual(web.features, ["Only this"]);
   assert.strictEqual(web.published, false);
   assert.strictEqual(await Service.countDocuments({ slug: "web-development" }), 1);
-  // Seed still adds the static services that are missing
+
+  // Existing services are not written to at all, not even updatedAt
+  for (const doc of before) {
+    assert.deepStrictEqual(await Service.findById(doc._id).lean(), doc, doc.slug);
+  }
+
+  // Seed still adds the static services that are missing, published and timestamped
   assert.ok(summary.services.created > 0);
   assert.strictEqual(summary.services.created + summary.services.existing, summary.services.total);
+  const inserted = await Service.find({ _id: { $nin: before.map((doc) => doc._id) } }).lean();
+  assert.strictEqual(inserted.length, summary.services.created);
+  for (const doc of inserted) {
+    assert.strictEqual(doc.published, true, doc.slug);
+    assert.ok(doc.createdAt instanceof Date && doc.createdAt.getTime() >= seedStart - 5000, doc.slug);
+    assert.deepStrictEqual(doc.updatedAt, doc.createdAt, doc.slug);
+  }
+
+  // A second run changes nothing
+  const afterFirst = await Service.find().sort({ slug: 1 }).lean();
+  const second = await seedContent();
+  assert.strictEqual(second.services.created, 0);
+  assert.deepStrictEqual(await Service.find().sort({ slug: 1 }).lean(), afterFirst);
+});
+
+// ---- Hardening: prototype keys, reserved slug, duplicates ------------------------------------------
+
+test("raw JSON with __proto__, constructor or prototype is rejected everywhere", { skip }, async () => {
+  const web = `/api/admin/services/${ids["web-development"]}`;
+  const before = await Service.findById(ids["web-development"]).lean();
+
+  const cases = [
+    ["POST", "/api/admin/services", '{"slug":"proto-test","title":"Proto","__proto__":{"published":true}}', "__proto__"],
+    ["POST", "/api/admin/services", '{"slug":"proto-test","title":"Proto","constructor":{"prototype":{"x":1}}}', "constructor"],
+    ["POST", "/api/admin/services", '{"slug":"proto-test","title":"Proto","prototype":{}}', "prototype"],
+    ["PATCH", web, '{"__proto__":{"title":"Hacked"}}', "__proto__"],
+    ["PATCH", web, '{"title":"Hacked","__proto__":{}}', "__proto__"],
+    ["PATCH", web, '{"constructor":{}}', "constructor"],
+    ["PATCH", web, '{"features":["A"],"prototype":1}', "prototype"],
+  ];
+  for (const [method, route, raw, key] of cases) {
+    const res = await request(method, route, { raw });
+    assert.strictEqual(res.status, 400, raw);
+    assert.strictEqual(res.body.message, FIELD_ERRORS, raw);
+    assert.strictEqual(res.body.errors[key], "This field is not allowed", raw);
+  }
+  // Process steps with a __proto__ key are rejected too
+  const step = await request("PATCH", web, { raw: '{"process":[{"title":"A","__proto__":{"x":1}}]}' });
+  assert.strictEqual(step.status, 400);
+  assert.ok(step.body.errors.process);
+  // Publish endpoint
+  assert.strictEqual((await request("PATCH", `${web}/publish`, { raw: '{"__proto__":{"published":false}}' })).status, 400);
+
+  assert.strictEqual(await Service.countDocuments({ slug: "proto-test" }), 0);
+  assert.deepStrictEqual(await Service.findById(ids["web-development"]).lean(), before);
+});
+
+test("validation never pollutes Object.prototype and never yields an empty update", () => {
+  const results = [
+    validateServiceBody(JSON.parse('{"__proto__":{"title":"x","published":true}}'), false),
+    validateServiceBody(JSON.parse('{"slug":"a","title":"B","__proto__":{"isAdmin":true}}'), true),
+  ];
+  for (const result of results) {
+    assert.ok(result.errors && !result.data);
+  }
+  assert.strictEqual({}.title, undefined);
+  assert.strictEqual({}.published, undefined);
+  assert.strictEqual({}.isAdmin, undefined);
+
+  const empty = validateServiceBody({}, false);
+  assert.deepStrictEqual({ ...empty.errors }, { body: "No fields to update" });
+});
+
+test("the reserved slug 'other' cannot be used", { skip }, async () => {
+  for (const slug of ["other", "Other", "OTHER"]) {
+    const res = await request("POST", "/api/admin/services", { body: validBody({ slug }) });
+    assert.strictEqual(res.status, 400, slug);
+    assert.ok(res.body.errors.slug, slug);
+  }
+  assert.strictEqual((await request("POST", "/api/admin/services", { body: validBody({ slug: "other" }) })).body.errors.slug, '"other" is reserved');
+  // Slugs that merely contain the word are fine
+  assert.strictEqual((await request("POST", "/api/admin/services", { body: validBody({ slug: "other-services" }) })).status, 201);
+  assert.strictEqual(await Service.countDocuments({ slug: "other" }), 0);
+});
+
+test("duplicate list items and process step titles are rejected (trim/case/space-insensitive)", { skip }, async () => {
+  const route = `/api/admin/services/${ids["web-development"]}`;
+  const before = await Service.findById(ids["web-development"]).lean();
+
+  for (const field of ["features", "technologies", "whyChoose", "benefits"]) {
+    for (const items of [["SEO", "SEO"], ["SEO", " seo "], ["Fast  pages", "fast pages"]]) {
+      const res = await request("PATCH", route, { body: { [field]: items } });
+      assert.strictEqual(res.status, 400, `${field} ${JSON.stringify(items)}`);
+      assert.strictEqual(res.body.errors[field], "Items must not repeat");
+    }
+  }
+  for (const process of [
+    [{ title: "Build" }, { title: "Build" }],
+    [{ title: "Build", description: "a" }, { title: " build ", description: "b" }],
+  ]) {
+    const res = await request("PATCH", route, { body: { process } });
+    assert.strictEqual(res.status, 400, JSON.stringify(process));
+    assert.strictEqual(res.body.errors.process, "Step titles must not repeat");
+  }
+  const created = await request("POST", "/api/admin/services", { body: validBody({ features: ["A", "a"] }) });
+  assert.strictEqual(created.status, 400);
+  assert.deepStrictEqual(await Service.findById(ids["web-development"]).lean(), before);
+});
+
+test("unique values are accepted and stored exactly as sent (only trimmed)", { skip }, async () => {
+  const res = await request("PATCH", `/api/admin/services/${ids["web-development"]}`, {
+    body: {
+      features: [" SEO-Friendly Structure ", "Fast  Pages", "Mobile First"],
+      process: [{ title: "Discovery" }, { title: "Design", description: "Plan the layout" }],
+    },
+  });
+  assert.strictEqual(res.status, 200);
+  const saved = await Service.findById(ids["web-development"]).lean();
+  assert.deepStrictEqual(saved.features, ["SEO-Friendly Structure", "Fast  Pages", "Mobile First"]);
+  assert.deepStrictEqual(saved.process, [{ title: "Discovery", description: "" }, { title: "Design", description: "Plan the layout" }]);
+});
+
+test("every existing static service passes the admin validation", async () => {
+  const { services } = await loadStaticContent();
+  assert.ok(services.length > 0);
+  for (const service of services) {
+    const result = validateServiceBody(service, true);
+    assert.ok(result.data, `${service.slug}: ${JSON.stringify({ ...result.errors })}`);
+  }
 });
 
 test("the server log never contains credentials", { skip }, () => {

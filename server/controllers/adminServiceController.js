@@ -61,39 +61,55 @@ const FORBIDDEN_FIELDS = {
   published: "Use PATCH /api/admin/services/:id/publish to publish or unpublish",
 };
 
+// Prototype-related keys are always rejected outright
+const PROTOTYPE_KEYS = ["__proto__", "constructor", "prototype"];
+
+// Slugs with a fixed meaning elsewhere ("other" is the contact form's built-in choice)
+const RESERVED_SLUGS = ["other"];
+
+const has = (object, key) => Object.hasOwn(object, key);
+
+// Comparison key for duplicate checks only; stored values are not changed by it
+const normalize = (text) => text.trim().replace(/\s+/g, " ").toLowerCase();
+const hasDuplicates = (values) => new Set(values.map(normalize)).size !== values.length;
+
 // Validates a create (creating = true) or partial update body.
 // Returns { errors } (field -> message) or { data } with trimmed, schema-ready values.
+// errors and data have no prototype, so keys like "__proto__" are stored as plain keys.
 const validateServiceBody = (body, creating) => {
-  if (!isPlainObject(body)) return { errors: { body: "Request body must be a JSON object" } };
+  const errors = Object.create(null);
+  const data = Object.create(null);
 
-  const allowed = creating ? CREATE_FIELDS : EDITABLE_FIELDS;
-  const errors = {};
-  const data = {};
-
-  if (!creating && Object.keys(body).length === 0) {
-    return { errors: { body: "No fields to update" } };
+  if (!isPlainObject(body)) {
+    errors.body = "Request body must be a JSON object";
+    return { errors };
   }
 
-  // Unknown or protected fields (_id, timestamps, published, slug on update, ...) are rejected, not ignored
-  for (const key of Object.keys(body)) {
-    if (!allowed.includes(key)) {
-      errors[key] =
-        key === "published" || (key === "slug" && !creating)
-          ? FORBIDDEN_FIELDS[key]
-          : "This field cannot be set";
-    }
+  const keys = Object.keys(body);
+  if (!creating && keys.length === 0) {
+    errors.body = "No fields to update";
+    return { errors };
+  }
+
+  // Unknown, protected or prototype-related fields are rejected, never ignored
+  const allowed = creating ? CREATE_FIELDS : EDITABLE_FIELDS;
+  for (const key of keys) {
+    if (PROTOTYPE_KEYS.includes(key)) errors[key] = "This field is not allowed";
+    else if (key === "published" || (key === "slug" && !creating)) errors[key] = FORBIDDEN_FIELDS[key];
+    else if (!allowed.includes(key)) errors[key] = "This field cannot be set";
   }
 
   if (creating) {
-    const { slug } = body;
+    const slug = has(body, "slug") ? body.slug : undefined;
     if (typeof slug !== "string" || !slug) errors.slug = "Slug is required";
     else if (slug.length > SLUG_MAX || !SLUG.test(slug))
       errors.slug = `Slug must be lowercase letters, numbers and single hyphens (max ${SLUG_MAX})`;
+    else if (RESERVED_SLUGS.includes(slug.toLowerCase())) errors.slug = `"${slug}" is reserved`;
     else data.slug = slug;
   }
 
   for (const [field, { max, required }] of Object.entries(TEXT_FIELDS)) {
-    if (!(field in body)) {
+    if (!has(body, field)) {
       if (creating && required) errors[field] = "This field is required";
       continue;
     }
@@ -109,7 +125,7 @@ const validateServiceBody = (body, creating) => {
   }
 
   for (const field of LIST_FIELDS) {
-    if (!(field in body)) continue;
+    if (!has(body, field)) continue;
     const value = body[field];
     if (!Array.isArray(value)) {
       errors[field] = "Must be a list of text items";
@@ -123,24 +139,25 @@ const validateServiceBody = (body, creating) => {
     if (items.some((item) => !item)) errors[field] = "Every item must be non-empty text";
     else if (items.some((item) => item.length > LIST_ITEM_MAX))
       errors[field] = `Each item must be ${LIST_ITEM_MAX} characters or less`;
+    else if (hasDuplicates(items)) errors[field] = "Items must not repeat";
     else data[field] = items;
   }
 
-  if ("process" in body) {
+  if (has(body, "process")) {
     const steps = body.process;
     if (!Array.isArray(steps) || steps.length > PROCESS_MAX_STEPS) {
       errors.process = `Must be a list of at most ${PROCESS_MAX_STEPS} steps`;
     } else {
       const clean = [];
       for (const step of steps) {
-        const keys = isPlainObject(step) ? Object.keys(step) : null;
+        const stepKeys = isPlainObject(step) ? Object.keys(step) : null;
         const validShape =
-          keys &&
-          keys.every((key) => key === "title" || key === "description") &&
+          stepKeys &&
+          stepKeys.every((key) => key === "title" || key === "description") &&
           typeof step.title === "string" &&
-          (step.description === undefined || typeof step.description === "string");
+          (!has(step, "description") || typeof step.description === "string");
         const title = validShape ? step.title.trim() : "";
-        const description = validShape ? (step.description ?? "").trim() : "";
+        const description = validShape && has(step, "description") ? step.description.trim() : "";
 
         if (!validShape || !title) {
           errors.process = "Each step needs a title and an optional description (text only)";
@@ -152,11 +169,14 @@ const validateServiceBody = (body, creating) => {
         }
         clean.push({ title, description });
       }
+      if (!errors.process && hasDuplicates(clean.map((step) => step.title))) {
+        errors.process = "Step titles must not repeat";
+      }
       if (!errors.process) data.process = clean;
     }
   }
 
-  if ("order" in body) {
+  if (has(body, "order")) {
     const { order } = body;
     if (!Number.isInteger(order) || order < 0 || order > ORDER_MAX) {
       errors.order = `Must be a whole number from 0 to ${ORDER_MAX}`;
@@ -165,7 +185,15 @@ const validateServiceBody = (body, creating) => {
     }
   }
 
-  return Object.keys(errors).length ? { errors } : { data };
+  if (Object.keys(errors).length) return { errors };
+
+  // Never send an empty $set (e.g. a body whose only keys were ignored)
+  if (!creating && Object.keys(data).length === 0) {
+    errors.body = "No fields to update";
+    return { errors };
+  }
+
+  return { data: { ...data } };
 };
 
 // { page, limit, published, q } or { error }
