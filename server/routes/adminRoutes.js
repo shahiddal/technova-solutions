@@ -1,6 +1,12 @@
 const express = require("express");
 
 const { login, logout, me, dashboard } = require("../controllers/adminController");
+const {
+  listEnquiries,
+  getEnquiry,
+  updateEnquiryStatus,
+  deleteEnquiry,
+} = require("../controllers/adminEnquiryController");
 const requireAdmin = require("../middleware/requireAdmin");
 const adminProxy = require("../middleware/adminProxy");
 
@@ -21,5 +27,10 @@ router.post("/logout", logout);
 // Everything below needs a logged-in admin
 router.get("/me", requireAdmin, me);
 router.get("/dashboard", requireAdmin, dashboard);
+
+router.get("/enquiries", requireAdmin, listEnquiries);
+router.get("/enquiries/:id", requireAdmin, getEnquiry);
+router.patch("/enquiries/:id", requireAdmin, updateEnquiryStatus);
+router.delete("/enquiries/:id", requireAdmin, deleteEnquiry);
 
 module.exports = router;
