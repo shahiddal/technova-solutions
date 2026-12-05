@@ -10,7 +10,7 @@ const NAV_ITEMS = [
   { label: "Services" },
   { label: "Projects" },
   { label: "Blogs" },
-  { label: "Enquiries" },
+  { label: "Enquiries", to: "/admin/enquiries" },
 ];
 
 // Shell for every protected admin page. The API enforces the session on each

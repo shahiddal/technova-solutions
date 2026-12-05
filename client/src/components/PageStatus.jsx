@@ -34,8 +34,10 @@ export function DetailSkeleton() {
   );
 }
 
+// onRetry: re-fetch in place; without it, Try Again reloads the page
 export function LoadError({
   message = "We couldn't load this content. Please check your connection and try again.",
+  onRetry,
 }) {
   return (
     <div
@@ -46,7 +48,7 @@ export function LoadError({
 
       <button
         type="button"
-        onClick={() => window.location.reload()}
+        onClick={onRetry ?? (() => window.location.reload())}
         className="mt-5 rounded-lg bg-cyan-500 px-6 py-3 font-semibold text-slate-950 transition hover:bg-cyan-400"
       >
         Try Again
