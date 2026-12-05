@@ -269,7 +269,7 @@ function AdminEnquiries() {
                           to={`/admin/enquiries/${item._id}`}
                           state={linkState}
                           onClick={(e) => e.stopPropagation()}
-                          className="block truncate font-semibold text-white hover:text-cyan-300"
+                          className="block truncate rounded font-semibold text-white outline-none hover:text-cyan-300 focus-visible:text-cyan-300 focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
                         >
                           {item.name}
                         </Link>

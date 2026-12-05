@@ -36,6 +36,9 @@ function AdminEnquiryDetail() {
 
   // Blocks a second save/delete before React has re-rendered the disabled buttons
   const busy = useRef(false);
+  const dialogRef = useRef(null);
+  const deleteTriggerRef = useRef(null);
+  const dialogWasOpen = useRef(false);
 
   const requestKey = `${id}|${reloadKey}`;
   const loading = result.key !== requestKey;
@@ -66,15 +69,54 @@ function AdminEnquiryDetail() {
     return () => controller.abort();
   }, [id, requestKey, navigate]);
 
-  // Escape closes the delete dialog (not while the delete is running)
+  // Delete dialog keyboard handling: Escape closes it (not while deleting), and
+  // Tab / Shift+Tab cycle through the dialog's buttons without leaving it
   useEffect(() => {
     if (!confirmingDelete) return;
 
     const onKeyDown = (e) => {
-      if (e.key === "Escape" && !busy.current) setConfirmingDelete(false);
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (!busy.current) setConfirmingDelete(false);
+        return;
+      }
+      if (e.key !== "Tab") return;
+
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+
+      const focusable = [...dialog.querySelectorAll("button:not([disabled]), a[href]")];
+      if (focusable.length === 0) {
+        // Both buttons are disabled while deleting: keep focus on the dialog itself
+        e.preventDefault();
+        dialog.focus();
+        return;
+      }
+
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const inside = dialog.contains(document.activeElement);
+
+      if (e.shiftKey && (!inside || document.activeElement === first)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (!inside || document.activeElement === last)) {
+        e.preventDefault();
+        first.focus();
+      }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [confirmingDelete]);
+
+  // When the dialog closes (and the page is still here), return focus to the Delete button
+  useEffect(() => {
+    if (confirmingDelete) {
+      dialogWasOpen.current = true;
+    } else if (dialogWasOpen.current) {
+      dialogWasOpen.current = false;
+      deleteTriggerRef.current?.focus();
+    }
   }, [confirmingDelete]);
 
   const saveStatus = async () => {
@@ -287,8 +329,10 @@ function AdminEnquiryDetail() {
             <h2 id="danger-heading" className="text-lg font-semibold text-red-300">Delete enquiry</h2>
             <p className="mt-2 text-sm text-slate-400">Permanently removes this enquiry. This cannot be undone.</p>
             <button
+              ref={deleteTriggerRef}
               type="button"
               onClick={() => setConfirmingDelete(true)}
+              aria-haspopup="dialog"
               disabled={saving || deleting}
               className="mt-4 w-full rounded-lg border border-red-500/50 px-5 py-3 font-semibold text-red-300 transition hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-50"
             >
@@ -304,12 +348,14 @@ function AdminEnquiryDetail() {
           onClick={() => !busy.current && setConfirmingDelete(false)}
         >
           <div
+            ref={dialogRef}
             role="alertdialog"
             aria-modal="true"
             aria-labelledby="delete-dialog-title"
             aria-describedby="delete-dialog-description"
+            tabIndex={-1}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl border border-red-500/30 bg-slate-900 p-6 shadow-2xl"
+            className="w-full max-w-md rounded-2xl border border-red-500/30 bg-slate-900 p-6 shadow-2xl outline-none"
           >
             <h2 id="delete-dialog-title" className="text-xl font-bold text-white">
               Delete this enquiry permanently?
