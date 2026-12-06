@@ -7,6 +7,7 @@
 //
 // Every input is validated before it reaches MongoDB. Uses existing data and indexes only.
 const Enquiry = require("../models/Enquiry");
+const escapeRegex = require("../utils/escapeRegex");
 
 // The model's enum is the single source of truth: new, contacted, in-progress, closed
 const STATUSES = Enquiry.schema.path("status").enumValues;
@@ -21,12 +22,12 @@ const LIST_PARAMS = ["page", "limit", "status", "q"];
 
 const OBJECT_ID = /^[0-9a-f]{24}$/i;
 const POSITIVE_INT = /^[1-9]\d*$/;
+// NUL and other control characters (MongoDB can't store NUL in a regex: it would be a 500)
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS = /[\u0000-\u001f]/;
 
 const badRequest = (res, message) => res.status(400).json({ success: false, message });
 const notFound = (res) => res.status(404).json({ success: false, message: "Enquiry not found" });
-
-// Literal text for a RegExp: every special character is escaped
-const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // { page, limit, status, q } or { error }
 const parseListQuery = (query) => {
@@ -52,6 +53,9 @@ const parseListQuery = (query) => {
     return { error: "Invalid status" };
   }
 
+  if (CONTROL_CHARS.test(q)) {
+    return { error: "Search contains invalid characters" };
+  }
   const search = q.trim();
   if (search.length > MAX_QUERY_LENGTH) {
     return { error: `Search must be ${MAX_QUERY_LENGTH} characters or less` };

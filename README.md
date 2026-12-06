@@ -98,10 +98,14 @@ cd server
 npm run seed   # imports client/src/data into the database from MONGO_URI
 ```
 
-The seed upserts by `slug`, so it is safe to run again: it never creates duplicates,
-never deletes anything and only touches the `services`, `projects` and `blogs`
-collections. New items are created as published; re-seeding doesn't re-publish an
-item that was unpublished later.
+The seed matches items by `slug`, so it is safe to run again: it never creates
+duplicates, never deletes anything and only touches the `services`, `projects` and
+`blogs` collections. New items are created as published; re-seeding doesn't re-publish
+an item that was unpublished later.
+
+Services are managed in the admin panel, so for services the seed is **insert-only**: it
+adds services that are missing and never overwrites an existing one (admin edits are
+kept). Projects and blogs are still upserted from the static files.
 
 | Method | Endpoint                  | Returns                                   |
 | ------ | ------------------------- | ----------------------------------------- |
@@ -160,6 +164,34 @@ public signup.
 | `GET`  | `/api/admin/me`        | Admin    |
 | `GET`  | `/api/admin/dashboard` | Admin    |
 
+**Services (admin)**
+
+| Method  | Endpoint                             | Does                                                         |
+| ------- | ------------------------------------ | ------------------------------------------------------------ |
+| `GET`   | `/api/admin/services`                | List in site order; `?page=` (max 1000), `limit=` (max 50), `published=true\|false`, `q=` (title, slug, summary; max 100 characters, no control characters) |
+| `POST`  | `/api/admin/services`                | Create; always starts unpublished                            |
+| `GET`   | `/api/admin/services/:id`            | One service                                                  |
+| `PATCH` | `/api/admin/services/:id`            | Update content fields (`title`, `icon`, `summary`, `shortDescription`, `description`, `features`, `technologies`, `whyChoose`, `process`, `benefits`, `order`) |
+| `PATCH` | `/api/admin/services/:id/publish`    | Body exactly `{ "published": true }` or `{ "published": false }` |
+
+- The slug is set when a service is created and cannot be changed (it is the public URL
+  and projects, enquiries and site links refer to it). It must be lowercase words joined
+  by single hyphens (max 100 characters). A duplicate slug returns `409`, and `other` is
+  reserved (it is the contact form's built-in choice).
+- There is no delete: unpublish a service to hide it from the site.
+- Field limits: `title` required, max 120 characters; `icon` max 16; `summary` and
+  `shortDescription` max 300; `description` max 5000; `features`, `technologies`,
+  `whyChoose` and `benefits` up to 30 non-empty items of max 200 characters; `process`
+  up to 20 steps of `{ "title", "description" }` (title max 120, description max 1000);
+  `order` a whole number from 0 to 10000 (defaults to 0).
+- Duplicate items in a list, or duplicate process step titles, are rejected (compared
+  ignoring case, extra spaces and surrounding whitespace); values are stored as sent,
+  only trimmed.
+- Unknown or internal fields (`_id`, timestamps, `published` outside the publish
+  endpoint, `slug` on update, `__proto__`, `constructor`, `prototype`) are rejected with
+  `400`, as are invalid values and updates with no fields; malformed ids return `400`
+  and unknown ids `404`.
+
 ## API
 
 ### `POST /api/enquiries`
@@ -188,12 +220,26 @@ Request body:
 | `429`  | Too many requests                                           |
 | `500`  | Server or database error                                    |
 
-Run the backend tests with `npm test` in `server/`. The content API and seed tests need a
-throwaway database whose name ends in `_test`:
+Run the backend tests with `npm test` in `server/`. The tests that use MongoDB need a
+throwaway database whose name ends in `_test`; without `TEST_MONGO_URI` they are skipped:
 
 ```bash
 TEST_MONGO_URI=mongodb://127.0.0.1:27017/technova_test npm test
 ```
+
+Database safety in the tests:
+
+- Every test file that uses MongoDB reads the database name from `TEST_MONGO_URI` and
+  refuses to run **before connecting** unless it ends in `_test` (for example
+  `technova`, `technova-dev` or a URI without a database are refused). After
+  connecting it checks the connected database is that same one, and seeding/cleanup
+  only runs after both checks pass.
+- The test API server is started with the same check, and with `DOTENV_OVERRIDE` and
+  `DOTENV_CONFIG_OVERRIDE` forced to `false`, so `server/.env` can never replace the
+  test database.
+- `tests/testDbSafety.test.js` (needs no database) proves this: it runs every database
+  test file with production-like URIs and fails if any of them connects, writes or
+  deletes.
 
 
 ### `POST /api/contact`

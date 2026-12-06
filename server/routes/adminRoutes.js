@@ -7,6 +7,13 @@ const {
   updateEnquiryStatus,
   deleteEnquiry,
 } = require("../controllers/adminEnquiryController");
+const {
+  listServices,
+  createService,
+  getService,
+  updateService,
+  setPublished,
+} = require("../controllers/adminServiceController");
 const requireAdmin = require("../middleware/requireAdmin");
 const adminProxy = require("../middleware/adminProxy");
 
@@ -32,5 +39,12 @@ router.get("/enquiries", requireAdmin, listEnquiries);
 router.get("/enquiries/:id", requireAdmin, getEnquiry);
 router.patch("/enquiries/:id", requireAdmin, updateEnquiryStatus);
 router.delete("/enquiries/:id", requireAdmin, deleteEnquiry);
+
+// Services: no DELETE on purpose (hide with publish: false; slugs are referenced elsewhere)
+router.get("/services", requireAdmin, listServices);
+router.post("/services", requireAdmin, createService);
+router.get("/services/:id", requireAdmin, getService);
+router.patch("/services/:id", requireAdmin, updateService);
+router.patch("/services/:id/publish", requireAdmin, setPublished);
 
 module.exports = router;

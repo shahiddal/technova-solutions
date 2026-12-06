@@ -5,6 +5,7 @@ const assert = require("node:assert");
 const mongoose = require("mongoose");
 
 const { startServer } = require("./helpers/server");
+const { assertTestDatabaseUri } = require("./helpers/testDb");
 const { upsertAdmin } = require("../scripts/createAdmin");
 const { escapeRegex } = require("../controllers/adminEnquiryController");
 const Admin = require("../models/Admin");
@@ -22,6 +23,9 @@ const VERCEL_EGRESS = "76.76.21.1";
 let server;
 let cookie;
 let nextIp = 1;
+// True only once the connected database is verified to be a "_test" one; nothing is
+// deleted or seeded unless it is (a failed before() hook can't reach real data)
+let cleanupAllowed = false;
 
 // Like the Vercel rewrite: proxy secret header + the visitor IP it reports.
 // proxy: false leaves the proxy secret out; cookie: null sends no session.
@@ -77,8 +81,12 @@ const missingId = () => String(new mongoose.Types.ObjectId());
 before(async () => {
   if (skip) return;
 
+  // Checked from the URI text before connecting; throws for anything not ending in "_test"
+  const databaseName = assertTestDatabaseUri(TEST_MONGO_URI);
   await mongoose.connect(TEST_MONGO_URI);
-  assert.match(mongoose.connection.db.databaseName, /_test$/, "refusing to run against a non-test database");
+  assert.strictEqual(mongoose.connection.db.databaseName, databaseName, "connected to an unexpected database");
+  cleanupAllowed = true;
+
   await Admin.deleteMany({});
   await upsertAdmin(EMAIL, PASSWORD);
 
@@ -93,14 +101,13 @@ before(async () => {
 });
 
 beforeEach(async () => {
-  if (!skip) await seed();
+  if (cleanupAllowed) await seed();
 });
 
 after(async () => {
   server?.stop();
-  if (skip) return;
-  await Enquiry.deleteMany({});
-  await mongoose.disconnect();
+  if (cleanupAllowed) await Enquiry.deleteMany({});
+  if (mongoose.connection.readyState !== 0) await mongoose.disconnect();
 });
 
 // ---- Protection ---------------------------------------------------------------
@@ -234,6 +241,16 @@ test("list: regex special characters are matched literally", { skip }, async () 
     assert.strictEqual(res.status, 200, text);
     assert.deepStrictEqual(res.body.data, [], text);
   }
+});
+
+test("list: NUL and other control characters in the search get 400, not 500", { skip }, async () => {
+  for (const q of ["a%00b", "%00", "a%01", "a%0Ab", "a%0Db", "%09tab", "a%1Fb", "%20%00%20"]) {
+    const res = await list(`?q=${q}`);
+    assert.strictEqual(res.status, 400, q);
+    assert.deepStrictEqual(res.body, { success: false, message: "Search contains invalid characters" }, q);
+  }
+  // Ordinary spaces and punctuation are still fine
+  assert.strictEqual((await list("?q=%20alice%20")).status, 200);
 });
 
 test("escapeRegex escapes every RegExp metacharacter", () => {
